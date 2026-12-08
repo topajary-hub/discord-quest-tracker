@@ -20,7 +20,12 @@ import (
 
 const cdpPort = "9223"
 
-var cdpMu sync.Mutex
+var (
+	cdpMu     sync.Mutex
+	cdpConn   *websocket.Conn
+	cdpWSURL  string
+	cdpNextID int
+)
 
 type cdpTarget struct {
 	Type                 string `json:"type"`
@@ -44,6 +49,14 @@ type evalResponse struct {
 			Text string `json:"text"`
 		} `json:"exceptionDetails"`
 	} `json:"result"`
+}
+
+func closeCDPConn() {
+	if cdpConn != nil {
+		_ = cdpConn.Close()
+		cdpConn = nil
+		cdpWSURL = ""
+	}
 }
 
 func hiddenCmd(name string, args ...string) *exec.Cmd {
@@ -92,8 +105,18 @@ func isDiscordRunning() bool {
 	return false
 }
 
+func isDebugPortReachable() bool {
+	client := &http.Client{Timeout: 800 * time.Millisecond}
+	resp, err := client.Get("http://127.0.0.1:" + cdpPort + "/json/version")
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
 func getDiscordWSTarget() (string, error) {
-	client := &http.Client{Timeout: 900 * time.Millisecond}
+	client := &http.Client{Timeout: 2500 * time.Millisecond}
 	resp, err := client.Get("http://127.0.0.1:" + cdpPort + "/json")
 	if err != nil {
 		return "", err
@@ -138,20 +161,40 @@ func evalInDiscord(expression string) (string, error) {
 	cdpMu.Lock()
 	defer cdpMu.Unlock()
 
-	wsURL, err := getDiscordWSTarget()
-	if err != nil {
-		return "", err
+	wsURL := cdpWSURL
+	if cdpConn == nil || wsURL == "" {
+		foundURL, err := getDiscordWSTarget()
+		if err != nil {
+			return "", err
+		}
+		wsURL = foundURL
 	}
 
-	dialer := websocket.Dialer{HandshakeTimeout: 2 * time.Second}
-	conn, _, err := dialer.Dial(wsURL, nil)
-	if err != nil {
-		return "", err
+	if cdpConn == nil || cdpWSURL != wsURL {
+		closeCDPConn()
+		dialer := websocket.Dialer{HandshakeTimeout: 3 * time.Second}
+		conn, _, err := dialer.Dial(wsURL, nil)
+		if err != nil {
+			foundURL, findErr := getDiscordWSTarget()
+			if findErr != nil {
+				return "", err
+			}
+			conn, _, err = dialer.Dial(foundURL, nil)
+			if err != nil {
+				return "", err
+			}
+			wsURL = foundURL
+		}
+		conn.SetReadLimit(16 * 1024 * 1024)
+		cdpConn = conn
+		cdpWSURL = wsURL
 	}
-	defer conn.Close()
+
+	cdpNextID++
+	reqID := cdpNextID
 
 	req := evalRequest{
-		ID:     1,
+		ID:     reqID,
 		Method: "Runtime.evaluate",
 		Params: map[string]interface{}{
 			"expression":    expression,
@@ -160,29 +203,47 @@ func evalInDiscord(expression string) (string, error) {
 		},
 	}
 
-	if err := conn.WriteJSON(req); err != nil {
+	_ = cdpConn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if err := cdpConn.WriteJSON(req); err != nil {
+		closeCDPConn()
 		return "", err
 	}
 
-	_ = conn.SetReadDeadline(time.Now().Add(12 * time.Second))
-	var evalResp evalResponse
-	if err := conn.ReadJSON(&evalResp); err != nil {
-		return "", err
-	}
+	_ = cdpConn.SetReadDeadline(time.Now().Add(15 * time.Second))
+	for {
+		var evalResp evalResponse
+		if err := cdpConn.ReadJSON(&evalResp); err != nil {
+			closeCDPConn()
+			return "", err
+		}
+		if evalResp.ID != reqID {
+			continue
+		}
+		if evalResp.Result.ExceptionDetails != nil {
+			return "", fmt.Errorf("JS exception: %s", evalResp.Result.ExceptionDetails.Text)
+		}
 
-	if evalResp.Result.ExceptionDetails != nil {
-		return "", fmt.Errorf("JS exception: %s", evalResp.Result.ExceptionDetails.Text)
+		var strVal string
+		if err := json.Unmarshal(evalResp.Result.Result.Value, &strVal); err == nil {
+			return strVal, nil
+		}
+		return string(evalResp.Result.Result.Value), nil
 	}
-
-	var strVal string
-	if err := json.Unmarshal(evalResp.Result.Result.Value, &strVal); err == nil {
-		return strVal, nil
-	}
-	return string(evalResp.Result.Result.Value), nil
 }
 
 func launchOrRestartDiscordWithDebug() error {
 	if _, err := getDiscordWSTarget(); err == nil {
+		return nil
+	}
+
+	if isDebugPortReachable() {
+		waitBoot := time.Now().Add(12 * time.Second)
+		for time.Now().Before(waitBoot) {
+			if _, err := getDiscordWSTarget(); err == nil {
+				return nil
+			}
+			time.Sleep(400 * time.Millisecond)
+		}
 		return nil
 	}
 
@@ -192,14 +253,18 @@ func launchOrRestartDiscordWithDebug() error {
 	}
 
 	if isDiscordRunning() {
+		cdpMu.Lock()
+		closeCDPConn()
+		cdpMu.Unlock()
+
 		for _, proc := range []string{"Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe"} {
 			_ = hiddenCmd("taskkill", "/F", "/IM", proc, "/T").Run()
 		}
-		waitKill := time.Now().Add(4 * time.Second)
+		waitKill := time.Now().Add(5 * time.Second)
 		for time.Now().Before(waitKill) && isDiscordRunning() {
 			time.Sleep(200 * time.Millisecond)
 		}
-		time.Sleep(400 * time.Millisecond)
+		time.Sleep(500 * time.Millisecond)
 	}
 
 	var startErr error
@@ -219,7 +284,7 @@ func launchOrRestartDiscordWithDebug() error {
 		return startErr
 	}
 
-	deadline := time.Now().Add(25 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, err := getDiscordWSTarget(); err == nil {
 			return nil

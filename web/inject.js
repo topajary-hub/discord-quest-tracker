@@ -67,6 +67,9 @@
 		orbBalance: null,
 		initialOrbBalance: null,
 		lastBalanceFetch: 0,
+		cachedUser: null,
+		fetchingUser: false,
+		lastUserFetch: 0,
 		isTicking: false,
 		logs: [],
 		cleanupFns: [],
@@ -81,8 +84,43 @@
 		if (state.logs.length > 80) state.logs.length = 80;
 	}
 
+	function buildUserObject(u) {
+		if (!u || !u.id) return null;
+		const avatarUrl = u.avatar
+			? "https://cdn.discordapp.com/avatars/" + u.id + "/" + u.avatar + ".png?size=128"
+			: "https://cdn.discordapp.com/embed/avatars/0.png";
+		return {
+			id: String(u.id),
+			username: u.username || "user",
+			globalName: u.globalName || u.global_name || u.username || "Discord User",
+			avatarUrl: avatarUrl
+		};
+	}
+
+	async function fetchUserFallback() {
+		if (!stores.api || state.fetchingUser) return;
+		const now = Date.now();
+		if (now - state.lastUserFetch < 5000) return;
+		state.fetchingUser = true;
+		state.lastUserFetch = now;
+		try {
+			const res = await stores.api.get({ url: "/users/@me" });
+			const built = buildUserObject(res?.body);
+			if (built) {
+				state.cachedUser = built;
+			}
+		} catch (e) {
+		} finally {
+			state.fetchingUser = false;
+		}
+	}
+
 	function ensureModules() {
-		if (stores.ready && stores.UserStore?.getCurrentUser?.()?.id && stores.QuestsStore) {
+		const activeUser = stores.UserStore?.getCurrentUser?.();
+		if (activeUser && activeUser.id) {
+			state.cachedUser = buildUserObject(activeUser);
+		}
+		if (stores.ready && (state.cachedUser || activeUser?.id) && stores.QuestsStore) {
 			return true;
 		}
 		if (typeof webpackChunkdiscord_app === "undefined" || !Array.isArray(webpackChunkdiscord_app)) {
@@ -101,69 +139,109 @@
 		if (!wpRequire || !wpRequire.c) return false;
 		const modules = Object.values(wpRequire.c);
 
-		const findByKeys = (predicate) => {
+		const findExport = (predicate) => {
 			for (const m of modules) {
 				const exp = m?.exports;
 				if (!exp || typeof exp !== "object") continue;
-				for (const k of ["A", "Ay", "Bo", "h", "Z", "ZP", "default"]) {
-					try {
-						const val = exp[k];
-						if (val && predicate(val)) return val;
-					} catch (e) {}
-				}
 				try {
 					if (predicate(exp)) return exp;
 				} catch (e) {}
+				let keys;
+				try {
+					keys = Object.keys(exp);
+				} catch (e) {
+					continue;
+				}
+				for (let i = 0; i < keys.length; i++) {
+					try {
+						const val = exp[keys[i]];
+						if (val && (typeof val === "object" || typeof val === "function") && predicate(val)) {
+							return val;
+						}
+					} catch (e) {}
+				}
 			}
 			return null;
 		};
 
-		stores.ApplicationStreamingStore =
-			modules.find(x => x?.exports?.A?.__proto__?.getStreamerActiveStreamMetadata)?.exports?.A ||
-			findByKeys(v => v?.__proto__?.getStreamerActiveStreamMetadata || typeof v?.getStreamerActiveStreamMetadata === "function");
+		if (!stores.ApplicationStreamingStore) {
+			stores.ApplicationStreamingStore = findExport(
+				v => v?.__proto__?.getStreamerActiveStreamMetadata || typeof v?.getStreamerActiveStreamMetadata === "function"
+			);
+		}
 
-		stores.RunningGameStore =
-			modules.find(x => x?.exports?.Ay?.getRunningGames)?.exports?.Ay ||
-			findByKeys(v => typeof v?.getRunningGames === "function" && typeof v?.getGameForPID === "function");
+		if (!stores.RunningGameStore) {
+			stores.RunningGameStore = findExport(
+				v => typeof v?.getRunningGames === "function" && typeof v?.getGameForPID === "function"
+			);
+		}
 
-		stores.QuestsStore =
-			modules.find(x => x?.exports?.A?.__proto__?.getQuest)?.exports?.A ||
-			findByKeys(v => v?.__proto__?.getQuest || typeof v?.getQuest === "function");
+		if (!stores.QuestsStore) {
+			stores.QuestsStore = findExport(
+				v => (v?.__proto__?.getQuest || typeof v?.getQuest === "function") && v?.quests instanceof Map
+			) || findExport(
+				v => v?.__proto__?.getQuest || typeof v?.getQuest === "function"
+			);
+		}
 
-		stores.ChannelStore =
-			modules.find(x => x?.exports?.A?.__proto__?.getAllThreadsForParent)?.exports?.A ||
-			findByKeys(v => v?.__proto__?.getAllThreadsForParent || typeof v?.getAllThreadsForParent === "function");
+		if (!stores.ChannelStore) {
+			stores.ChannelStore = findExport(
+				v => v?.__proto__?.getAllThreadsForParent || typeof v?.getAllThreadsForParent === "function"
+			);
+		}
 
-		stores.GuildChannelStore =
-			modules.find(x => x?.exports?.A?.__proto__?.getSFWDefaultChannel)?.exports?.A ||
-			findByKeys(v => v?.__proto__?.getSFWDefaultChannel || typeof v?.getSFWDefaultChannel === "function");
+		if (!stores.GuildChannelStore) {
+			stores.GuildChannelStore = findExport(
+				v => v?.__proto__?.getSFWDefaultChannel || typeof v?.getSFWDefaultChannel === "function"
+			);
+		}
 
-		stores.FluxDispatcher =
-			modules.find(x => x?.exports?.h?.__proto__?.flushWaitQueue)?.exports?.h ||
-			findByKeys(v => v?.__proto__?.flushWaitQueue || (typeof v?.dispatch === "function" && typeof v?.subscribe === "function" && v?._interceptors));
+		if (!stores.FluxDispatcher) {
+			stores.FluxDispatcher = findExport(
+				v => v?.__proto__?.flushWaitQueue || (typeof v?.dispatch === "function" && typeof v?.subscribe === "function" && v?._interceptors)
+			);
+		}
 
-		stores.api =
-			modules.find(x => x?.exports?.Bo?.get && x?.exports?.Bo?.post)?.exports?.Bo ||
-			findByKeys(v => typeof v?.get === "function" && typeof v?.post === "function" && typeof v?.getAPIBaseURL === "function");
+		if (!stores.api) {
+			stores.api = findExport(
+				v => typeof v?.get === "function" && typeof v?.post === "function" && typeof v?.getAPIBaseURL === "function"
+			);
+		}
 
-		stores.UserStore =
-			modules.find(x => x?.exports?.default?.__proto__?.getCurrentUser)?.exports?.default ||
-			findByKeys(v => v?.__proto__?.getCurrentUser || (typeof v?.getCurrentUser === "function" && typeof v?.getUser === "function"));
+		if (!stores.UserStore) {
+			stores.UserStore = findExport(
+				v => typeof v?.getCurrentUser === "function" && typeof v?.getUser === "function"
+			) || findExport(
+				v => v?.__proto__?.getCurrentUser && v?.__proto__?.getUser
+			);
+		}
 
-		stores.ApplicationStore =
-			modules.find(x => x?.exports?.A?.__proto__?.getApplication)?.exports?.A ||
-			findByKeys(v => (v?.__proto__?.getApplication && v?.__proto__?.getApplicationByName) || (typeof v?.getApplication === "function" && typeof v?.getApplicationByName === "function"));
+		if (!stores.ApplicationStore) {
+			stores.ApplicationStore = findExport(
+				v => (v?.__proto__?.getApplication && v?.__proto__?.getApplicationByName) ||
+					(typeof v?.getApplication === "function" && typeof v?.getApplicationByName === "function")
+			);
+		}
 
-		stores.VirtualCurrencyStore =
-			modules.find(x => x?.exports?.A?.getName?.() === "VirtualCurrencyStore")?.exports?.A ||
-			findByKeys(v => v?.getName?.() === "VirtualCurrencyStore" || typeof v?.fetchBalance === "function");
+		if (!stores.VirtualCurrencyStore) {
+			stores.VirtualCurrencyStore = findExport(
+				v => v?.getName?.() === "VirtualCurrencyStore" || typeof v?.fetchBalance === "function"
+			);
+		}
 
 		const currentUser = stores.UserStore?.getCurrentUser?.();
-		if (stores.QuestsStore && stores.api && stores.FluxDispatcher && currentUser && currentUser.id) {
+		if (currentUser && currentUser.id) {
+			state.cachedUser = buildUserObject(currentUser);
+		} else if (stores.api && !state.cachedUser) {
+			fetchUserFallback();
+		}
+
+		if (stores.QuestsStore && stores.api && stores.FluxDispatcher && (state.cachedUser || currentUser?.id)) {
 			if (!stores.ready) {
 				stores.ready = true;
 				state.initError = null;
-				addLog("Контроллер подключен к Discord (" + (currentUser.globalName || currentUser.username) + ").", "ok");
+				const label = state.cachedUser?.globalName || state.cachedUser?.username || "Discord";
+				addLog("Контроллер подключен к Discord (" + label + ").", "ok");
 				refreshBalance(true);
 				setTimeout(() => tick(), 100);
 			}
@@ -227,19 +305,13 @@
 	function getUserInfo() {
 		try {
 			const u = stores.UserStore?.getCurrentUser?.();
-			if (!u || !u.id) return null;
-			const avatarUrl = u.avatar
-				? "https://cdn.discordapp.com/avatars/" + u.id + "/" + u.avatar + ".png?size=64"
-				: "https://cdn.discordapp.com/embed/avatars/0.png";
-			return {
-				id: u.id,
-				username: u.username,
-				globalName: u.globalName || u.username,
-				avatarUrl: avatarUrl
-			};
-		} catch (e) {
-			return null;
-		}
+			if (u && u.id) {
+				const built = buildUserObject(u);
+				state.cachedUser = built;
+				return built;
+			}
+		} catch (e) {}
+		return state.cachedUser;
 	}
 
 	function extractQuestImages(q) {
@@ -846,6 +918,6 @@
 	};
 
 	ensureModules();
-	window.__questTrackerV9Timer = setInterval(tick, 5000);
+	window.__questTrackerV9Timer = setInterval(tick, 4000);
 	return JSON.stringify(getState());
 })();
