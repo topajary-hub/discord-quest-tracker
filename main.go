@@ -2,12 +2,14 @@ package main
 
 import (
 	"embed"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -66,7 +68,7 @@ func scheduleExitIfNotHidden() {
 }
 
 func shutdownAppCompletely() {
-	_, _ = evalInDiscord("window.__questTrackerV9 && window.__questTrackerV9.stop()")
+	_, _ = evalInDiscord("window.__questTrackerV11 && window.__questTrackerV11.stop()")
 	removeTrayIcon()
 	os.Exit(0)
 }
@@ -78,7 +80,7 @@ func openUIWindow(url string) {
 	}
 	for _, b := range browsers {
 		if _, err := os.Stat(b); err == nil {
-			if exec.Command(b, "--app="+url, "--window-size=1220,780").Start() == nil {
+			if exec.Command(b, "--app="+url, "--window-size=1260,800").Start() == nil {
 				return
 			}
 		}
@@ -94,6 +96,31 @@ func wakeExistingInstance() bool {
 		return true
 	}
 	return false
+}
+
+func evalControllerCall(callJS string) (string, error) {
+	script := fmt.Sprintf(`(() => {
+		if (!window.__questTrackerV11) {
+			%s
+		}
+		if (!window.__questTrackerV11) return "";
+		return %s;
+	})()`, injectedControllerJS, callJS)
+	return evalInDiscord(script)
+}
+
+func writeTrackerJSON(w http.ResponseWriter, resStr string, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	trimmed := strings.TrimSpace(resStr)
+	if err != nil || trimmed == "" || !strings.HasPrefix(trimmed, "{") {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"ok":    false,
+			"error": "Discord не подключён или ещё загружается",
+		})
+		return
+	}
+	_, _ = w.Write([]byte(`{"ok":true,"tracker":` + trimmed + `}`))
 }
 
 func main() {
@@ -129,6 +156,41 @@ func main() {
 	http.HandleFunc("/logo.png", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
 		_, _ = w.Write(logoBytes)
+	})
+
+	http.HandleFunc("/api/focus-discord", func(w http.ResponseWriter, r *http.Request) {
+		ok := bringDiscordToFront()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]bool{"focused": ok})
+	})
+
+	http.HandleFunc("/api/clear-captcha", func(w http.ResponseWriter, r *http.Request) {
+		resStr, err := evalControllerCall("window.__questTrackerV11.clearCaptcha()")
+		writeTrackerJSON(w, resStr, err)
+	})
+
+	http.HandleFunc("/api/claim-all", func(w http.ResponseWriter, r *http.Request) {
+		resStr, err := evalControllerCall("window.__questTrackerV11.claimAll()")
+		writeTrackerJSON(w, resStr, err)
+	})
+
+	http.HandleFunc("/api/claim-one", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID string `json:"id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		idBytes, _ := json.Marshal(req.ID)
+		resStr, err := evalControllerCall(fmt.Sprintf("window.__questTrackerV11.claimOne(%s)", string(idBytes)))
+		writeTrackerJSON(w, resStr, err)
+	})
+
+	http.HandleFunc("/api/toggle-autoclaim", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			AutoClaim bool `json:"autoClaim"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		resStr, err := evalControllerCall(fmt.Sprintf("window.__questTrackerV11.setAutoClaim(%v)", req.AutoClaim))
+		writeTrackerJSON(w, resStr, err)
 	})
 
 	http.HandleFunc("/api/status", handleStatus)

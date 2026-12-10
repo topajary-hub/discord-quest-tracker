@@ -14,6 +14,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/gorilla/websocket"
 )
@@ -25,10 +26,18 @@ var (
 	cdpConn   *websocket.Conn
 	cdpWSURL  string
 	cdpNextID int
+
+	user32DLL              = syscall.NewLazyDLL("user32.dll")
+	procEnumWindows        = user32DLL.NewProc("EnumWindows")
+	procGetWindowThreadPID = user32DLL.NewProc("GetWindowThreadProcessId")
+	procIsWindowVisible    = user32DLL.NewProc("IsWindowVisible")
+	procShowWindow         = user32DLL.NewProc("ShowWindow")
+	procSetForegroundWnd   = user32DLL.NewProc("SetForegroundWindow")
 )
 
 type cdpTarget struct {
 	Type                 string `json:"type"`
+	Title                string `json:"title"`
 	URL                  string `json:"url"`
 	WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
 }
@@ -63,6 +72,55 @@ func hiddenCmd(name string, args ...string) *exec.Cmd {
 	cmd := exec.Command(name, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	return cmd
+}
+
+func getDiscordPIDs() map[uint32]bool {
+	pids := make(map[uint32]bool)
+	for _, proc := range []string{"Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe"} {
+		cmd := hiddenCmd("tasklist", "/FI", "IMAGENAME eq "+proc, "/FO", "CSV", "/NH")
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		if err := cmd.Run(); err != nil {
+			continue
+		}
+		for _, line := range strings.Split(out.String(), "\n") {
+			parts := strings.Split(strings.TrimSpace(line), ",")
+			if len(parts) >= 2 {
+				pidStr := strings.Trim(parts[1], "\" ")
+				var pid uint32
+				if _, err := fmt.Sscanf(pidStr, "%d", &pid); err == nil && pid > 0 {
+					pids[pid] = true
+				}
+			}
+		}
+	}
+	return pids
+}
+
+func bringDiscordToFront() bool {
+	pids := getDiscordPIDs()
+	if len(pids) == 0 {
+		return false
+	}
+
+	found := false
+	cb := syscall.NewCallback(func(hwnd uintptr, lparam uintptr) uintptr {
+		var pid uint32
+		procGetWindowThreadPID.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+		if pids[pid] {
+			vis, _, _ := procIsWindowVisible.Call(hwnd)
+			if vis != 0 {
+				const swRestore = 9
+				procShowWindow.Call(hwnd, swRestore)
+				procSetForegroundWnd.Call(hwnd)
+				found = true
+			}
+		}
+		return 1
+	})
+
+	procEnumWindows.Call(cb, 0)
+	return found
 }
 
 func findDiscordExe() string {
@@ -106,7 +164,7 @@ func isDiscordRunning() bool {
 }
 
 func isDebugPortReachable() bool {
-	client := &http.Client{Timeout: 800 * time.Millisecond}
+	client := &http.Client{Timeout: 700 * time.Millisecond}
 	resp, err := client.Get("http://127.0.0.1:" + cdpPort + "/json/version")
 	if err != nil {
 		return false
@@ -116,7 +174,7 @@ func isDebugPortReachable() bool {
 }
 
 func getDiscordWSTarget() (string, error) {
-	client := &http.Client{Timeout: 2500 * time.Millisecond}
+	client := &http.Client{Timeout: 2000 * time.Millisecond}
 	resp, err := client.Get("http://127.0.0.1:" + cdpPort + "/json")
 	if err != nil {
 		return "", err
@@ -133,28 +191,33 @@ func getDiscordWSTarget() (string, error) {
 		return "", err
 	}
 
+	var bestWS string
 	var fallbackWS string
 	for _, t := range targets {
 		if t.Type != "page" || t.WebSocketDebuggerURL == "" {
 			continue
 		}
 		u := strings.ToLower(t.URL)
-		if strings.Contains(u, "updater") || strings.Contains(u, "splash") {
+		if strings.Contains(u, "updater") || strings.Contains(u, "splash") || strings.Contains(u, "overlay") {
 			continue
 		}
 		if strings.Contains(u, "discord.com") || strings.Contains(u, "discordapp.com") {
-			if strings.Contains(u, "/channels/") || strings.Contains(u, "/app") {
-				return t.WebSocketDebuggerURL, nil
+			if strings.Contains(u, "/channels/") || strings.Contains(u, "/app") || strings.Contains(u, "/quests") || strings.Contains(u, "/quest-home") {
+				bestWS = t.WebSocketDebuggerURL
+				break
 			}
 			if fallbackWS == "" {
 				fallbackWS = t.WebSocketDebuggerURL
 			}
 		}
 	}
+	if bestWS != "" {
+		return bestWS, nil
+	}
 	if fallbackWS != "" {
 		return fallbackWS, nil
 	}
-	return "", fmt.Errorf("главное окно Discord еще загружается")
+	return "", fmt.Errorf("окно Discord загружается")
 }
 
 func evalInDiscord(expression string) (string, error) {
@@ -237,12 +300,12 @@ func launchOrRestartDiscordWithDebug() error {
 	}
 
 	if isDebugPortReachable() {
-		waitBoot := time.Now().Add(12 * time.Second)
+		waitBoot := time.Now().Add(10 * time.Second)
 		for time.Now().Before(waitBoot) {
 			if _, err := getDiscordWSTarget(); err == nil {
 				return nil
 			}
-			time.Sleep(400 * time.Millisecond)
+			time.Sleep(350 * time.Millisecond)
 		}
 		return nil
 	}
@@ -264,7 +327,7 @@ func launchOrRestartDiscordWithDebug() error {
 		for time.Now().Before(waitKill) && isDiscordRunning() {
 			time.Sleep(200 * time.Millisecond)
 		}
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(400 * time.Millisecond)
 	}
 
 	var startErr error
@@ -289,7 +352,7 @@ func launchOrRestartDiscordWithDebug() error {
 		if _, err := getDiscordWSTarget(); err == nil {
 			return nil
 		}
-		time.Sleep(500 * time.Millisecond)
+		time.Sleep(450 * time.Millisecond)
 	}
 
 	return nil
