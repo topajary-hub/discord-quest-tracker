@@ -27,8 +27,20 @@ The entire web UI, scripts, and assets are embedded into a single standalone exe
 
 ## Interface
 
-<img width="1919" height="1079" alt="image" src="https://github.com/user-attachments/assets/ff24b377-14ee-44bd-aacb-908ca1266090" />
-
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="https://github.com/user-attachments/assets/0537d1d7-e841-43cf-b496-c37ae5303c3e" alt="Main Tracker Interface" />
+      <br />
+      <sub><b>Main Dashboard & Quest Queue</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="https://github.com/user-attachments/assets/6c637190-8310-4fda-b185-cd964821b73a" alt="Owner Greeting Banner" />
+      <br />
+      <sub><b>Custom Owner Greeting in UI</b></sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -73,24 +85,22 @@ The entire web UI, scripts, and assets are embedded into a single standalone exe
 
 1. **Local Server & App Window:** On startup, Go spins up a local HTTP server on `127.0.0.1:17395` and opens the UI in standalone app mode (`--app`) without browser tabs or address bars.
 2. **Chrome DevTools Protocol (CDP):** The backend communicates with the Discord desktop client via WebSocket on `127.0.0.1:9223` (`--remote-debugging-port=9223`).
-3. **Client Store Integration:** The injected controller interfaces with Discord's internal stores (`QuestsStore`, `RunningGameStore`, `ApplicationStreamingStore`, `VirtualCurrencyStore`, `FluxDispatcher`) and cleanly restores original client state upon stopping or exiting.
+3. **Client Store & REST Integration:** The injected controller interfaces with Discord's internal stores (`QuestsStore`, `RunningGameStore`, `ApplicationStreamingStore`, `VirtualCurrencyStore`, `FluxDispatcher`) and cleanly restores original client state upon stopping or exiting.
 4. **Native Windows Integration:** System tray icon (`Shell_NotifyIconW`), context menus, and background process checks are implemented directly via WinAPI (`syscall`) with zero console window flicker.
 
 ### Repository Structure
 
-```text
-├── main.go                  # Entry point, embedded asset server, window & lifecycle management
-├── discord_windows.go       # Discord client discovery, debug launch & CDP WebSocket client
-├── handlers.go              # REST API endpoints connecting the UI to the backend
-├── tray_windows.go          # Native Windows system tray & context menu via WinAPI
-├── rsrc_windows_amd64.syso  # Windows application icon resource
-├── go.mod                   # Go module dependencies
-├── .gitignore               # Git ignore rules
-└── web/
-    ├── index.html           # Frontend UI (React 18 + Tailwind CSS + Framer Motion + React-Toastify)
-    ├── inject.js            # Quest automation & state parsing controller
-    └── logo.png             # Application icon
-```
+    ├── main.go                  # Entry point, embedded asset server, window & lifecycle management
+    ├── discord_windows.go       # Discord client discovery, debug launch & CDP WebSocket client
+    ├── handlers.go              # REST API endpoints connecting the UI to the backend
+    ├── tray_windows.go          # Native Windows system tray & context menu via WinAPI
+    ├── rsrc_windows_amd64.syso  # Windows application icon resource
+    ├── go.mod                   # Go module dependencies
+    ├── .gitignore               # Git ignore rules
+    └── web/
+        ├── index.html           # Frontend UI (React 18 + Tailwind CSS + Framer Motion + React-Toastify)
+        ├── inject.js            # Quest automation & state parsing controller
+        └── logo.png             # Application icon
 
 ---
 
@@ -98,12 +108,10 @@ The entire web UI, scripts, and assets are embedded into a single standalone exe
 
 Requires **Go 1.21+** and **Git** on Windows:
 
-```bash
-git clone [https://github.com/topajary-hub/discord-quest-tracker.git](https://github.com/topajary-hub/discord-quest-tracker.git)
-cd discord-quest-tracker
-go mod tidy
-GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -H windowsgui" -o QuestTracker.exe .
-```
+    git clone https://github.com/topajary-hub/discord-quest-tracker.git
+    cd discord-quest-tracker
+    go mod tidy
+    GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -H windowsgui" -o QuestTracker.exe .
 
 ---
 

@@ -6,10 +6,12 @@
 
 **Автоматический менеджер и трекер заданий Discord Quests для Windows**
 
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D6?style=flat-square&logo=windows)](https://github.com/topajary-hub)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D6?style=flat-square&logo=windows)](https://github.com/topajary-hub/discord-quest-tracker/releases)
 [![Go](https://img.shields.io/badge/Go-1.21+-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
 [![Project](https://img.shields.io/badge/Project-Kastrix-5865F2?style=flat-square&logo=telegram&logoColor=white)](https://t.me/kastrix_mod)
 [![Author](https://img.shields.io/badge/Author-topajary--hub-181717?style=flat-square&logo=github)](https://github.com/topajary-hub)
+
+[English](README.md) | **Русский**
 
 [Скачать релиз](../../releases) • [Интерфейс](#интерфейс) • [Возможности](#возможности) • [Сборка из исходников](#сборка-из-исходников) • [Автор и проект](#автор-и-проект)
 
@@ -25,9 +27,20 @@
 
 ## Интерфейс
 
-<img width="1919" height="1079" alt="image" src="https://github.com/user-attachments/assets/f74965a2-ff29-4c6c-8b05-628c69fa24d6" />
-
-
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="https://github.com/user-attachments/assets/0537d1d7-e841-43cf-b496-c37ae5303c3e" alt="Основной интерфейс трекера" />
+      <br />
+      <sub><b>Главное окно и список заданий</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="https://github.com/user-attachments/assets/6c637190-8310-4fda-b185-cd964821b73a" alt="Приветствие владельца" />
+      <br />
+      <sub><b>Персональное приветствие в интерфейсе</b></sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -77,19 +90,17 @@
 
 ### Структура репозитория
 
-```text
-├── main.go                  # Точка входа, локальный HTTP-сервер, управление окном и жизненным циклом
-├── discord_windows.go       # Поиск клиента Discord, запуск с портом отладки и клиент CDP (WebSocket)
-├── handlers.go              # REST API эндпоинты для взаимодействия интерфейса с бэкендом
-├── tray_windows.go          # Системный трей Windows и контекстное меню через WinAPI
-├── rsrc_windows_amd64.syso  # Ресурс иконки приложения для Windows
-├── go.mod                   # Зависимости модуля Go
-├── .gitignore               # Исключения для Git
-└── web/
-    ├── index.html           # Интерфейс (React 18 + Tailwind CSS + Framer Motion + React-Toastify)
-    ├── inject.js            # Контроллер выполнения квестов и парсинга состояния в Discord
-    └── logo.png             # Иконка приложения
-```
+    ├── main.go                  # Точка входа, локальный HTTP-сервер, управление окном и жизненным циклом
+    ├── discord_windows.go       # Поиск клиента Discord, запуск с портом отладки и клиент CDP (WebSocket)
+    ├── handlers.go              # REST API эндпоинты для взаимодействия интерфейса с бэкендом
+    ├── tray_windows.go          # Системный трей Windows и контекстное меню через WinAPI
+    ├── rsrc_windows_amd64.syso  # Ресурс иконки приложения для Windows
+    ├── go.mod                   # Зависимости модуля Go
+    ├── .gitignore               # Исключения для Git
+    └── web/
+        ├── index.html           # Интерфейс (React 18 + Tailwind CSS + Framer Motion + React-Toastify)
+        ├── inject.js            # Контроллер выполнения квестов и парсинга состояния в Discord
+        └── logo.png             # Иконка приложения
 
 ---
 
@@ -97,12 +108,10 @@
 
 Для самостоятельной компиляции потребуется установленный **Go 1.21+** и **Git**.
 
-```bash
-git clone [https://github.com/topajary-hub/discord-quest-tracker.git](https://github.com/topajary-hub/discord-quest-tracker.git)
-cd discord-quest-tracker
-go mod tidy
-GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -H windowsgui" -o QuestTracker.exe .
-```
+    git clone https://github.com/topajary-hub/discord-quest-tracker.git
+    cd discord-quest-tracker
+    go mod tidy
+    GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -H windowsgui" -o QuestTracker.exe .
 
 ---
 
@@ -125,3 +134,11 @@ GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -H windowsgui" -o QuestTracke
 - **Разработчик:** Аким
 - **GitHub:** [topajary-hub](https://github.com/topajary-hub)
 - **Discord:** `FunTrue` (`! тома джери`)
+
+---
+
+<div align="center">
+
+Если программа сэкономила время и помогла собрать Discord Orbs — поддержи репозиторий звёздочкой **⭐ Star**!
+
+</div>
