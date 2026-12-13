@@ -21,20 +21,22 @@
 
 ## About the Project
 
-**Discord Quest Tracker** is a lightweight Windows desktop application built with **Go** and a modern **React + Framer Motion** interface. It connects directly to the official Discord desktop client, tracks all available quests alongside your **Discord Orbs** balance, and automates quest completion in the background.
+**Discord Quest Tracker** is a lightweight Windows desktop application built with **Go** and a modern **React + Framer Motion** interface. It connects directly to the official Discord desktop client, tracks all available quests alongside your **Discord Orbs** balance, and automates quest completion and reward claiming in the background.
 
 The entire web UI, scripts, and assets are embedded into a single standalone executable (`QuestTracker.exe`) — no Python, Node.js, or external dependencies required.
 
 ## Interface
 
-<img width="1919" height="1079" alt="image" src="https://github.com/user-attachments/assets/ff24b377-14ee-44bd-aacb-908ca1266090" />
-
+<img width="1919" height="1079" alt="image" src="[https://github.com/user-attachments/assets/ff24b377-44bd-44bd-aacb-908ca1266090](https://github.com/user-attachments/assets/ff24b377-44bd-44bd-aacb-908ca1266090)" />
 
 ---
 
 ## Features
 
 - **Automatic Discord Connection:** Automatically locates your Discord installation, launches it with the debugging port enabled, or restarts an active session in one click without logging you out.
+- **Rewards Center ("Claim All" Tab):** Dedicated tab to collect all completed quest rewards in one click or individually, with automatic platform fallback (`0–4`) and persistent **Auto-Claim** toggle.
+- **Monthly & Yearly Orbs Analytics:** Detailed statistics tracking completed quests and Orbs earned or spent over the **last 30 days**, **current year**, and **all time**.
+- **Smart Captcha Detection:** Automatically detects Discord bot verification prompts (hCaptcha), safely pauses the execution queue, brings the Discord window to the foreground, and lets you resume immediately after verification.
 - **Auto-Enroll & Auto-Start:** Continuously monitors for new quests, automatically accepts available tasks, and queues them for completion.
 - **Smart Queue & Single-Quest Mode:** Run all eligible quests sequentially (prioritizing fast video quests first) or trigger individual tasks on demand.
 - **Discord Orbs Tracking:** Real-time display of your current wallet balance, Orbs earned during the active session, and total rewards available across pending quests.
@@ -62,7 +64,7 @@ The entire web UI, scripts, and assets are embedded into a single standalone exe
 1. Go to the **[Releases](../../releases)** page and download the latest **`QuestTracker.exe`**.
 2. Place `QuestTracker.exe` in any folder and run it.
 3. If Discord was already running beforehand, click **Connect Discord** in the top-right corner to restart the client with debugging enabled.
-4. Click **Start All** or select a specific quest from the list.
+4. Click **Start All** to complete active quests, or open the **Claim All** tab to collect rewards and view your stats.
 
 > **Windows SmartScreen Notice:**  
 > Because the binary is not signed with a commercial code-signing certificate, Windows Defender SmartScreen may display a warning on first launch. Click **More info → Run anyway** to proceed. Microsoft Edge (pre-installed on Windows 10/11) or Google Chrome is required to render the application window.
@@ -73,24 +75,22 @@ The entire web UI, scripts, and assets are embedded into a single standalone exe
 
 1. **Local Server & App Window:** On startup, Go spins up a local HTTP server on `127.0.0.1:17395` and opens the UI in standalone app mode (`--app`) without browser tabs or address bars.
 2. **Chrome DevTools Protocol (CDP):** The backend communicates with the Discord desktop client via WebSocket on `127.0.0.1:9223` (`--remote-debugging-port=9223`).
-3. **Client Store Integration:** The injected controller interfaces with Discord's internal stores (`QuestsStore`, `RunningGameStore`, `ApplicationStreamingStore`, `VirtualCurrencyStore`, `FluxDispatcher`) and cleanly restores original client state upon stopping or exiting.
-4. **Native Windows Integration:** System tray icon (`Shell_NotifyIconW`), context menus, and background process checks are implemented directly via WinAPI (`syscall`) with zero console window flicker.
+3. **Client Store & REST Integration:** The injected controller interfaces with Discord's internal stores (`QuestsStore`, `RunningGameStore`, `ApplicationStreamingStore`, `VirtualCurrencyStore`, `FluxDispatcher`) as well as authenticated REST endpoints (`X-Super-Properties`), cleanly restoring original client state upon stopping or exiting.
+4. **Native Windows Integration:** System tray icon (`Shell_NotifyIconW`), window focus control (`SetForegroundWindow`), and background process checks are implemented directly via WinAPI (`syscall`) with zero console window flicker.
 
 ### Repository Structure
 
-```text
-├── main.go                  # Entry point, embedded asset server, window & lifecycle management
-├── discord_windows.go       # Discord client discovery, debug launch & CDP WebSocket client
-├── handlers.go              # REST API endpoints connecting the UI to the backend
-├── tray_windows.go          # Native Windows system tray & context menu via WinAPI
-├── rsrc_windows_amd64.syso  # Windows application icon resource
-├── go.mod                   # Go module dependencies
-├── .gitignore               # Git ignore rules
-└── web/
-    ├── index.html           # Frontend UI (React 18 + Tailwind CSS + Framer Motion + React-Toastify)
-    ├── inject.js            # Quest automation & state parsing controller
-    └── logo.png             # Application icon
-```
+    ├── main.go                  # Entry point, embedded asset server, window & lifecycle management
+    ├── discord_windows.go       # Discord client discovery, debug launch, WinAPI focus & CDP client
+    ├── handlers.go              # REST API endpoints connecting the UI to the backend
+    ├── tray_windows.go          # Native Windows system tray & context menu via WinAPI
+    ├── rsrc_windows_amd64.syso  # Windows application icon resource
+    ├── go.mod                   # Go module dependencies
+    ├── .gitignore               # Git ignore rules
+    └── web/
+        ├── index.html           # Frontend UI (React 18 + Tailwind CSS + Framer Motion + React-Toastify)
+        ├── inject.js            # Quest automation, auto-claim & captcha detection controller
+        └── logo.png             # Application icon
 
 ---
 
@@ -98,12 +98,10 @@ The entire web UI, scripts, and assets are embedded into a single standalone exe
 
 Requires **Go 1.21+** and **Git** on Windows:
 
-```bash
-git clone [https://github.com/topajary-hub/discord-quest-tracker.git](https://github.com/topajary-hub/discord-quest-tracker.git)
-cd discord-quest-tracker
-go mod tidy
-GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -H windowsgui" -o QuestTracker.exe .
-```
+    git clone https://github.com/topajary-hub/discord-quest-tracker.git
+    cd discord-quest-tracker
+    go mod tidy
+    GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -H windowsgui" -o QuestTracker.exe .
 
 ---
 
@@ -111,6 +109,9 @@ GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -H windowsgui" -o QuestTracke
 
 **Why doesn't the stream quest (`STREAM_ON_DESKTOP`) progress automatically?**  
 Discord's backend requires an active WebRTC media stream inside a voice channel with at least one other participant present. The tracker spoofs the streamed game metadata — you only need to join a voice channel and share any window.
+
+**What happens if Discord asks for a captcha when claiming a reward?**  
+The tracker automatically detects the captcha response, pauses the queue, and displays a prompt with an **Open Discord** button that brings the Discord client to the foreground. Once you complete the verification manually, click **I passed the check** to resume.
 
 **Why are some quests labeled as "Manual in Activity"?**  
 Quests of type `ACHIEVEMENT_IN_ACTIVITY` verify specific in-game milestones on the activity developer's own servers. The tracker automatically skips these quests during queue execution so they do not block other tasks.
